@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved `#![total]` Regime A optimized Base64 decoders for `jkuhlmann/cgltf`:
+//! - `b64_lookup_opt`: 256-entry LUT lookup proved equal to `b64_val_spec` for all 256 byte values.
+//! - `b64_or_invalid4`: bitwise-OR sign-bit invalid check `((a | b | c | d) & 0x80) != 0`
+//!   (modeling `(a | b | c | d) < 0` on two's-complement `int8_t`).
+//! - `decode_base64_opt`: 4-char -> 3-byte bulk LUT decoder with bitwise-OR sign-bit rejection + tail.
+//! - `decode_base64_sc_opt`: 4-char -> 3-byte bulk LUT decoder with strict left-to-right short-circuit
+//!   rejection (zero over-read on truncated/invalid C buffers) + tail.
+
+mod tables;
+
+use tables::B64_LUT;
+
+ghost { from native.List use get_or };
+ghost { from RattleIntegers.Integer use negsuc };
+
+#[inline(always)]
+pub fn b64_lookup_opt(ch: u8) -> u8
+    ensures {
+        (result ≡ specs.b64_val_spec ch)
+        × ((result < 64) ⊎ (result ≡ 255))
+    }
+{
+    B64_LUT[ch as usize]
+}
+
+/// Bitwise-OR sign-bit check for four LUT entries (`0..=63` valid, `0xFF` invalid):
+/// `((a | b | c | d) & 0x80) != 0` iff at least one entry is invalid (`>= 64`).
+#[inline(always)]
+pub fn b64_or_invalid4(a: u8, b: u8, c: u8, d: u8) -> bool
+    requires {
+        ((a < 64) ⊎ (a ≡ 255))
+        × ((b < 64) ⊎ (b ≡ 255))
+        × ((c < 64) ⊎ (c ≡ 255))
+        × ((d < 64) ⊎ (d ≡ 255))
+    }
+    ensures {
+        result ≡ not (ltb a 64 && ltb b 64 && ltb c 64 && ltb d 64)
+    }
+{
+    (((a | b) | (c | d)) & 0x80) != 0
+}
+
+/// 4-char -> 3-byte LUT Base64 decoder with bitwise-OR sign-bit invalid check + exact tail.
+#[inline(never)]
+pub fn decode_base64_opt(src: &[u8], dst: &mut [u8], out_size: usize) -> i32
+    requires {
+        (specs.b64_needed_chars out_size ≤ length src.now)
+        × (out_size ≤ length dst.old)
+    }
+    ensures {
+        (length dst.new ≡ length dst.old)
+        × ((result ≡ pos 0) ↔ (specs.b64_all_valid src.now (specs.b64_needed_chars out_size) ≡ true))
+        × ((result ≡ pos 0) → (i : ℕ) → i < out_size
+            → get_or dst.new i 0 ≡ specs.b64_out_byte_spec src.now i)
+        × ((result ≡ pos 0) ⊎ (result ≡ negsuc 0))
+    }
+{
+    let blocks: usize = out_size / 3;
+    let rem: usize = out_size % 3;
+    let mut blk: usize = 0;
+
+    'blocks: while blk < blocks {
+        let s: usize = 4 * blk;
+        let d_off: usize = 3 * blk;
+        let a: u8 = b64_lookup_opt(src[s]);
+        let b: u8 = b64_lookup_opt(src[s + 1]);
+        let c: u8 = b64_lookup_opt(src[s + 2]);
+        let d: u8 = b64_lookup_opt(src[s + 3]);
+
+        if b64_or_invalid4(a, b, c, d) {
+            return -1;
+        }
+
+        dst[d_off] = (a << 2) | (b >> 4);
+        dst[d_off + 1] = ((b & 0x0F) << 4) | (c >> 2);
+        dst[d_off + 2] = ((c & 0x03) << 6) | d;
+        blk += 1;
+    }
+
+    let tail_s: usize = 4 * blocks;
+    let tail_d: usize = 3 * blocks;
+    if rem == 1 {
+        let a: u8 = b64_lookup_opt(src[tail_s]);
+        let b: u8 = b64_lookup_opt(src[tail_s + 1]);
+        if b64_or_invalid4(a, b, 0, 0) {
+            return -1;
+        }
+        dst[tail_d] = (a << 2) | (b >> 4);
+    } else if rem == 2 {
+        let a: u8 = b64_lookup_opt(src[tail_s]);
+        let b: u8 = b64_lookup_opt(src[tail_s + 1]);
+        let c: u8 = b64_lookup_opt(src[tail_s + 2]);
+        if b64_or_invalid4(a, b, c, 0) {
+            return -1;
+        }
+        dst[tail_d] = (a << 2) | (b >> 4);
+        dst[tail_d + 1] = ((b & 0x0F) << 4) | (c >> 2);
+    }
+
+    0
+}
+
+/// 4-char -> 3-byte LUT Base64 decoder with strict left-to-right short-circuit validation
+/// (mirrors the zero-over-read native C99 backport).
+#[inline(never)]
+pub fn decode_base64_sc_opt(src: &[u8], dst: &mut [u8], out_size: usize) -> i32
+    requires {
+        (specs.b64_needed_chars out_size ≤ length src.now)
+        × (out_size ≤ length dst.old)
+    }
+    ensures {
+        (length dst.new ≡ length dst.old)
+        × ((result ≡ pos 0) ↔ (specs.b64_all_valid src.now (specs.b64_needed_chars out_size) ≡ true))
+        × ((result ≡ pos 0) → (i : ℕ) → i < out_size
+            → get_or dst.new i 0 ≡ specs.b64_out_byte_spec src.now i)
+        × ((result ≡ pos 0) ⊎ (result ≡ negsuc 0))
+    }
+{
+    let blocks: usize = out_size / 3;
+    let rem: usize = out_size % 3;
+    let mut blk: usize = 0;
+
+    'blocks: while blk < blocks {
+        let s: usize = 4 * blk;
+        let d_off: usize = 3 * blk;
+        let a: u8 = b64_lookup_opt(src[s]);
+        if a >= 64 {
+            return -1;
+        }
+        let b: u8 = b64_lookup_opt(src[s + 1]);
+        if b >= 64 {
+            return -1;
+        }
+        let c: u8 = b64_lookup_opt(src[s + 2]);
+        if c >= 64 {
+            return -1;
+        }
+        let d: u8 = b64_lookup_opt(src[s + 3]);
+        if d >= 64 {
+            return -1;
+        }
+
+        dst[d_off] = (a << 2) | (b >> 4);
+        dst[d_off + 1] = ((b & 0x0F) << 4) | (c >> 2);
+        dst[d_off + 2] = ((c & 0x03) << 6) | d;
+        blk += 1;
+    }
+
+    let tail_s: usize = 4 * blocks;
+    let tail_d: usize = 3 * blocks;
+    if rem == 1 {
+        let a: u8 = b64_lookup_opt(src[tail_s]);
+        if a >= 64 {
+            return -1;
+        }
+        let b: u8 = b64_lookup_opt(src[tail_s + 1]);
+        if b >= 64 {
+            return -1;
+        }
+        dst[tail_d] = (a << 2) | (b >> 4);
+    } else if rem == 2 {
+        let a: u8 = b64_lookup_opt(src[tail_s]);
+        if a >= 64 {
+            return -1;
+        }
+        let b: u8 = b64_lookup_opt(src[tail_s + 1]);
+        if b >= 64 {
+            return -1;
+        }
+        let c: u8 = b64_lookup_opt(src[tail_s + 2]);
+        if c >= 64 {
+            return -1;
+        }
+        dst[tail_d] = (a << 2) | (b >> 4);
+        dst[tail_d + 1] = ((b & 0x0F) << 4) | (c >> 2);
+    }
+
+    0
+}
+
+#[test]
+fn test_opt_matches_base()
+    panics_only_if { ⊤ }
+{
+    let src: [u8; 8] = [84, 87, 70, 117, 81, 85, 73, 61]; // "TWFuQUI=" -> "ManAB"
+    let mut b_dst: [u8; 5] = [0; 5];
+    let mut o_dst: [u8; 5] = [0; 5];
+    let mut s_dst: [u8; 5] = [0; 5];
+    assert!(cgltf_base::decode_base64_base(&src, &mut b_dst, 5) == 0);
+    assert!(decode_base64_opt(&src, &mut o_dst, 5) == 0);
+    assert!(decode_base64_sc_opt(&src, &mut s_dst, 5) == 0);
+    assert!(b_dst[0] == o_dst[0] && b_dst[0] == s_dst[0]);
+    assert!(b_dst[1] == o_dst[1] && b_dst[1] == s_dst[1]);
+    assert!(b_dst[2] == o_dst[2] && b_dst[2] == s_dst[2]);
+    assert!(b_dst[3] == o_dst[3] && b_dst[3] == s_dst[3]);
+    assert!(b_dst[4] == o_dst[4] && b_dst[4] == s_dst[4]);
+
+    // Invalid input rejection parity
+    let bad: [u8; 4] = [65, 65, 33, 65]; // "AA!A"
+    let mut d0: [u8; 3] = [0; 3];
+    let mut d1: [u8; 3] = [0; 3];
+    let mut d2: [u8; 3] = [0; 3];
+    assert!(cgltf_base::decode_base64_base(&bad, &mut d0, 3) == -1);
+    assert!(decode_base64_opt(&bad, &mut d1, 3) == -1);
+    assert!(decode_base64_sc_opt(&bad, &mut d2, 3) == -1);
+}

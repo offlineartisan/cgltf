@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for proved `jkuhlmann/cgltf` Base64 decoder kernels:
+//! - `cgltf_rattle_decode_base64_base` (upstream bit-buffer + 5-way branch ladder)
+//! - `cgltf_rattle_decode_base64_opt` (256-entry LUT + bitwise-OR sign-bit check + 4->3 bulk)
+//! - `cgltf_rattle_decode_base64_sc_opt` (256-entry LUT + short-circuit check + 4->3 bulk)
+
+ghost { from Rattle.cgltf_base.specs use b64_needed_chars };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cgltf_rattle_decode_base64_base(
+    src: &[u8],
+    dst: &mut [u8],
+    out_size: usize,
+) -> i32
+    requires {
+        (b64_needed_chars out_size ≤ length src.now)
+        × (out_size ≤ length dst.old)
+    }
+    ensures { length dst.new ≡ length dst.old }
+{
+    cgltf_base::decode_base64_base(src, dst, out_size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cgltf_rattle_decode_base64_opt(
+    src: &[u8],
+    dst: &mut [u8],
+    out_size: usize,
+) -> i32
+    requires {
+        (b64_needed_chars out_size ≤ length src.now)
+        × (out_size ≤ length dst.old)
+    }
+    ensures { length dst.new ≡ length dst.old }
+{
+    cgltf_opt::decode_base64_opt(src, dst, out_size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cgltf_rattle_decode_base64_sc_opt(
+    src: &[u8],
+    dst: &mut [u8],
+    out_size: usize,
+) -> i32
+    requires {
+        (b64_needed_chars out_size ≤ length src.now)
+        × (out_size ≤ length dst.old)
+    }
+    ensures { length dst.new ≡ length dst.old }
+{
+    cgltf_opt::decode_base64_sc_opt(src, dst, out_size)
+}

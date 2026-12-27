@@ -1,0 +1,258 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, bit_or, cond, eqb, false, inl, inr, leb, length, ltb, pos,
+    refl, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleIntegers.Integer use neg_ℤ, negsuc
+from RattleIntegers.Proofs.Integer use integers
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use get_elem_to_get_or
+from Rattle.dsp_core.specs.Lemmas.ScheduleAlgebra use bit_and_two_pow_sub_one
+from native.Bits use mul-two-pow-bit_or
+from native.List use elements, get_or, lengths
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cgltf_base.specs use
+    b64_all_valid, b64_all_valid_false_of, b64_all_valid_step, b64_needed_chars,
+    b64_out_byte_spec, b64_rem_bits, b64_rem_val, b64_val_spec
+from Rattle.cgltf_base.crate.needs use
+    decode_base64_base-returns-then-idx-ge64-goal,
+    decode_base64_base-fill-preserved-goal,
+    decode_base64_base-out-preserved-goal
+
+pub ruleset default_tactic = (with_elements, with_powers, elements, lengths, bit_and_two_pow_sub_one, integers)
+
+pub shl6_or_eq :
+    (buf v : ℕ) → v < 64
+    → bit_or ((buf * 64) % 4294967296) v ≡ (buf * 64) % 4294967296 + v
+shl6_or_eq buf v hv =
+    let hmul : (buf * 64) % 4294967296 ≡ (buf % 67108864) * 64 = omega in
+    let step = mul-two-pow-bit_or 6 (buf % 67108864) v hv in
+    ap (λ x. bit_or x v) hmul ∙ step ∙ ap (λ x. x + v) (sym hmul)
+
+pub decode_base64_base-returns-then-idx-ge64 {𝓁} : decode_base64_base-returns-then-idx-ge64-goal {𝓁}
+decode_base64_base-returns-then-idx-ge64 known =
+    let inv = known.fill.invariant in
+    let r = known.out.i % 3 in
+    let hsrc_lt : known.fill.src_pos < b64_needed_chars known.args.out_size =
+        let c0 : (r ≡ 0) ⊎ ((r ≡ 1) ⊎ (r ≡ 2)) = omega in
+        elim c0
+            [ inl e0 ↦
+                elim (inv.4 e0)
+                    [ inl s0 ↦ grind only (known.out-test.is, e0, s0.1)
+                    | inr s12 ↦
+                        elim s12
+                            [ inl s1 ↦ grind only (known.out-test.is, e0, s1.1)
+                            | inr s2 ↦ absurd (omega (known.fill-test.is, s2.0))
+                            ]
+                    ]
+            | inr c12 ↦
+                elim c12
+                    [ inl e1 ↦
+                        elim (inv.5 e1)
+                            [ inl s0 ↦ grind only (known.out-test.is, e1, s0.1)
+                            | inr s1 ↦ absurd (omega (known.fill-test.is, s1.0))
+                            ]
+                    | inr e2 ↦
+                        elim (inv.6 e2)
+                            [ inl s0 ↦ grind only (known.out-test.is, e2, s0.1)
+                            | inr s1 ↦ absurd (omega (known.fill-test.is, s1.0))
+                            ]
+                    ]
+            ] in
+    let hch : known.element-src.value ≡ get_or known.args.src.now known.fill.src_pos 0 =
+        get_elem_to_get_or known.args.src.now known.fill.src_pos known.element-src.value known.element-src.is in
+    let hbad : 64 ≤ b64_val_spec (get_or known.args.src.now known.fill.src_pos 0) =
+        grind only (known.if-idx-ge64.is, known.b64_classify_base-idx.ensures.value, hch) in
+    let hfalse : b64_all_valid known.args.src.now (b64_needed_chars known.args.out_size) ≡ false =
+        b64_all_valid_false_of known.args.src.now (b64_needed_chars known.args.out_size) known.fill.src_pos hsrc_lt hbad in
+    let hneg : neg_ℤ (pos 1) ≡ negsuc 0 = grind (integers) in
+    ( grind only (known.end-dst, inv.2)
+    , ( λ h. absurd (grind (h, integers))
+      , λ ht. absurd (grind only (ht, hfalse))
+      )
+    , λ h. absurd (grind (h, integers))
+    , inr hneg
+    )
+
+pub decode_base64_base-fill-preserved {𝓁} : decode_base64_base-fill-preserved-goal {𝓁}
+decode_base64_base-fill-preserved known =
+    let inv = known.fill.invariant in
+    let hch : known.element-src.value ≡ get_or known.args.src.now known.fill.src_pos 0 =
+        get_elem_to_get_or known.args.src.now known.fill.src_pos known.element-src.value known.element-src.is in
+    let hv : known.b64_classify_base-idx.result ≡ b64_val_spec (get_or known.args.src.now known.fill.src_pos 0) =
+        grind only (known.b64_classify_base-idx.ensures.value, hch) in
+    let hv_lt : b64_val_spec (get_or known.args.src.now known.fill.src_pos 0) < 64 =
+        grind only (hv, known.if-idx-ge64.is) in
+    let hval : b64_all_valid known.args.src.now known.src_pos.result ≡ true =
+        ap (b64_all_valid known.args.src.now) known.src_pos.is
+        ∙ b64_all_valid_step known.args.src.now known.fill.src_pos inv.1 hv_lt in
+    let hbuf : known.buffer.result ≡ (known.fill.buffer * 64) % 4294967296 + known.b64_classify_base-idx.result =
+        known.buffer.is ∙ shl6_or_eq known.fill.buffer known.b64_classify_base-idx.result known.if-idx-ge64.is in
+    ( inv.0
+    , hval
+    , inv.2
+    , inv.3
+    , λ e0.
+        elim (inv.4 e0)
+            [ inl s0 ↦
+                let hp : known.fill.src_pos ≡ 4 * (known.out.i / 3) = s0.1 in
+                let hmod : known.buffer.result % 64 ≡ b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3)) 0) =
+                    grind only (hbuf, hv, hp, known.if-idx-ge64.is) in
+                inr (inl (omega (known.buffer_bits.is, s0.0), omega (known.src_pos.is, s0.1), hmod))
+            | inr s12 ↦
+                elim s12
+                    [ inl s1 ↦
+                        let hp : known.fill.src_pos ≡ 4 * (known.out.i / 3) + 1 = s1.1 in
+                        let hmod : known.buffer.result % 4096
+                            ≡ b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3)) 0) * 64
+                              + b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3) + 1) 0) =
+                            grind only (hbuf, hv, hp, s1.2, known.if-idx-ge64.is) in
+                        inr (inr (omega (known.buffer_bits.is, s1.0), omega (known.src_pos.is, s1.1), hmod))
+                    | inr s2 ↦ absurd (omega (known.fill-test.is, s2.0))
+                    ]
+            ]
+    , λ e1.
+        elim (inv.5 e1)
+            [ inl s0 ↦
+                let hp : known.fill.src_pos ≡ 4 * (known.out.i / 3) + 2 = s0.1 in
+                let hmod : known.buffer.result % 1024
+                    ≡ (b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3) + 1) 0) % 16) * 64
+                      + b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3) + 2) 0) =
+                    grind only (hbuf, hv, hp, s0.2, known.if-idx-ge64.is) in
+                inr (omega (known.buffer_bits.is, s0.0), omega (known.src_pos.is, s0.1), hmod)
+            | inr s1 ↦ absurd (omega (known.fill-test.is, s1.0))
+            ]
+    , λ e2.
+        elim (inv.6 e2)
+            [ inl s0 ↦
+                let hp : known.fill.src_pos ≡ 4 * (known.out.i / 3) + 3 = s0.1 in
+                let hmod : known.buffer.result % 256
+                    ≡ (b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3) + 2) 0) % 4) * 64
+                      + b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3) + 3) 0) =
+                    grind only (hbuf, hv, hp, s0.2, known.if-idx-ge64.is) in
+                inr (omega (known.buffer_bits.is, s0.0), omega (known.src_pos.is, s0.1), hmod)
+            | inr s1 ↦ absurd (omega (known.fill-test.is, s1.0))
+            ]
+    )
+
+pub decode_base64_base-out-preserved {𝓁} : decode_base64_base-out-preserved-goal {𝓁}
+decode_base64_base-out-preserved known =
+    let inv = known.fill.invariant in
+    let r = known.out.i % 3 in
+    let byte_val = bit_and (known.fill.buffer / (2 ^ (known.fill.buffer_bits - 8))) 255 in
+    let hbyte_mod : byte_val ≡ (known.fill.buffer / (2 ^ (known.fill.buffer_bits - 8))) % 256 =
+        bit_and_two_pow_sub_one 8 (known.fill.buffer / (2 ^ (known.fill.buffer_bits - 8))) in
+    let c0 : (r ≡ 0) ⊎ ((r ≡ 1) ⊎ (r ≡ 2)) = omega in
+    elim c0
+        [ inl e0 ↦
+            elim (inv.4 e0)
+                [ inl s0 ↦ absurd (omega (known.fill-test.is, s0.0))
+                | inr s12 ↦
+                    elim s12
+                        [ inl s1 ↦ absurd (omega (known.fill-test.is, s1.0))
+                        | inr s2 ↦
+                            let hbits : known.buffer_bits.result ≡ b64_rem_bits known.i.result =
+                                grind only (known.buffer_bits.is, known.i.is, s2.0, e0) in
+                            let hpos : known.fill.src_pos ≡ b64_needed_chars known.i.result =
+                                grind only (known.i.is, s2.1, e0) in
+                            let hrem : known.fill.buffer % (2 ^ known.buffer_bits.result) ≡ b64_rem_val known.args.src.now known.i.result =
+                                let hdiv : known.i.result / 3 ≡ known.out.i / 3 = omega (known.i.is, e0) in
+                                let hmod1 : known.i.result % 3 ≡ 1 = omega (known.i.is, e0) in
+                                let hb4 : known.buffer_bits.result ≡ 4 = omega (known.buffer_bits.is, s2.0) in
+                                let h4 : known.fill.buffer % 16 ≡ b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3) + 1) 0) % 16 =
+                                    omega only (s2.2) in
+                                grind only (with_powers, hb4, hdiv, hmod1, h4) in
+                            let hcur : byte_val ≡ b64_out_byte_spec known.args.src.now known.out.i =
+                                let hb12 : known.fill.buffer_bits - 8 ≡ 4 = omega only s2.0 in
+                                let h1 : byte_val ≡ (known.fill.buffer / 16) % 256 =
+                                    grind only (with_powers, hbyte_mod, hb12) in
+                                let h2 : (known.fill.buffer / 16) % 256 ≡ (known.fill.buffer % 4096) / 16 = omega in
+                                grind only (h1, h2, s2.2, e0) in
+                            ( omega (known.i.is, inv.0)
+                            , hbits
+                            , hpos
+                            , hrem
+                            , inv.1
+                            , grind (lengths, inv.2)
+                            , λ j hj.
+                                let hc : (j < known.out.i) ⊎ (j ≡ known.out.i) = omega (hj, known.i.is) in
+                                elim hc
+                                    [ inl lt ↦ grind (elements, inv.2, inv.3 j lt, known.requires.1, inv.0, lt)
+                                    | inr eq ↦ grind (elements, inv.2, hcur, known.requires.1, inv.0, eq)
+                                    ]
+                            )
+                        ]
+                ]
+        | inr c12 ↦
+            elim c12
+                [ inl e1 ↦
+                    elim (inv.5 e1)
+                        [ inl s0 ↦ absurd (omega (known.fill-test.is, s0.0))
+                        | inr s1 ↦
+                            let hbits : known.buffer_bits.result ≡ b64_rem_bits known.i.result =
+                                grind only (known.buffer_bits.is, known.i.is, s1.0, e1) in
+                            let hpos : known.fill.src_pos ≡ b64_needed_chars known.i.result =
+                                grind only (known.i.is, s1.1, e1) in
+                            let hrem : known.fill.buffer % (2 ^ known.buffer_bits.result) ≡ b64_rem_val known.args.src.now known.i.result =
+                                let hdiv : known.i.result / 3 ≡ known.out.i / 3 = omega (known.i.is, e1) in
+                                let hmod2 : known.i.result % 3 ≡ 2 = omega (known.i.is, e1) in
+                                let hb2 : known.buffer_bits.result ≡ 2 = omega (known.buffer_bits.is, s1.0) in
+                                let h4 : known.fill.buffer % 4 ≡ b64_val_spec (get_or known.args.src.now (4 * (known.out.i / 3) + 2) 0) % 4 =
+                                    omega only (s1.2) in
+                                grind only (with_powers, hb2, hdiv, hmod2, h4) in
+                            let hcur : byte_val ≡ b64_out_byte_spec known.args.src.now known.out.i =
+                                let hb10 : known.fill.buffer_bits - 8 ≡ 2 = omega only s1.0 in
+                                let h1 : byte_val ≡ (known.fill.buffer / 4) % 256 =
+                                    grind only (with_powers, hbyte_mod, hb10) in
+                                let h2 : (known.fill.buffer / 4) % 256 ≡ (known.fill.buffer % 1024) / 4 = omega in
+                                grind only (h1, h2, s1.2, e1) in
+                            ( omega (known.i.is, inv.0)
+                            , hbits
+                            , hpos
+                            , hrem
+                            , inv.1
+                            , grind (lengths, inv.2)
+                            , λ j hj.
+                                let hc : (j < known.out.i) ⊎ (j ≡ known.out.i) = omega (hj, known.i.is) in
+                                elim hc
+                                    [ inl lt ↦ grind (elements, inv.2, inv.3 j lt, known.requires.1, inv.0, lt)
+                                    | inr eq ↦ grind (elements, inv.2, hcur, known.requires.1, inv.0, eq)
+                                    ]
+                            )
+                        ]
+                | inr e2 ↦
+                    elim (inv.6 e2)
+                        [ inl s0 ↦ absurd (omega (known.fill-test.is, s0.0))
+                        | inr s1 ↦
+                            let hbits : known.buffer_bits.result ≡ b64_rem_bits known.i.result =
+                                grind only (known.buffer_bits.is, known.i.is, s1.0, e2) in
+                            let hpos : known.fill.src_pos ≡ b64_needed_chars known.i.result =
+                                grind only (known.i.is, s1.1, e2) in
+                            let hrem : known.fill.buffer % (2 ^ known.buffer_bits.result) ≡ b64_rem_val known.args.src.now known.i.result =
+                                let hmod0 : known.i.result % 3 ≡ 0 = omega (known.i.is, e2) in
+                                let hb0 : known.buffer_bits.result ≡ 0 = omega (known.buffer_bits.is, s1.0) in
+                                grind only (with_powers, hb0, hmod0) in
+                            let hcur : byte_val ≡ b64_out_byte_spec known.args.src.now known.out.i =
+                                let hb8 : known.fill.buffer_bits - 8 ≡ 0 = omega only s1.0 in
+                                let h1 : byte_val ≡ known.fill.buffer % 256 =
+                                    grind only (with_powers, hbyte_mod, hb8) in
+                                grind only (h1, s1.2, e2) in
+                            ( omega (known.i.is, inv.0)
+                            , hbits
+                            , hpos
+                            , hrem
+                            , inv.1
+                            , grind (lengths, inv.2)
+                            , λ j hj.
+                                let hc : (j < known.out.i) ⊎ (j ≡ known.out.i) = omega (hj, known.i.is) in
+                                elim hc
+                                    [ inl lt ↦ grind (elements, inv.2, inv.3 j lt, known.requires.1, inv.0, lt)
+                                    | inr eq ↦ grind (elements, inv.2, hcur, known.requires.1, inv.0, eq)
+                                    ]
+                            )
+                        ]
+                ]
+        ]

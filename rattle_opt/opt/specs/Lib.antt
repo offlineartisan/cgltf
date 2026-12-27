@@ -1,0 +1,5 @@
+-- SPDX-License-Identifier: MIT
+-- Re-export specifications from `cgltf_base` without duplication.
+
+pub from Rattle.cgltf_base.specs use
+    b64_all_valid, b64_needed_chars, b64_out_byte_spec, b64_val_spec

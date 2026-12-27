@@ -1,0 +1,30 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, length, refl, true, ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.cgltf_opt.crate.given use decode_base64_opt-given, decode_base64_sc_opt-given
+from Rattle.cgltf_base.specs use b64_all_valid, b64_out_byte_spec
+
+abbrev pub decode_base64_opt {𝓁} : decode_base64_opt-given {𝓁, _}
+decode_base64_opt = record {
+    blocks = λ now.
+        (now.blk ≤ now.blocks)
+        × (b64_all_valid now.src.now (4 * now.blk) ≡ true)
+        × (length now.dst.old ≡ length now.args.dst.old)
+        × ((j : ℕ) → j < 3 * now.blk → get_or now.dst.old j 0 ≡ b64_out_byte_spec now.src.now j);
+    blocks-measure = λ now. now.blocks - now.blk;
+}
+
+abbrev pub decode_base64_sc_opt {𝓁} : decode_base64_sc_opt-given {𝓁, _}
+decode_base64_sc_opt = record {
+    blocks = λ now.
+        (now.blk ≤ now.blocks)
+        × (b64_all_valid now.src.now (4 * now.blk) ≡ true)
+        × (length now.dst.old ≡ length now.args.dst.old)
+        × ((j : ℕ) → j < 3 * now.blk → get_or now.dst.old j 0 ≡ b64_out_byte_spec now.src.now j);
+    blocks-measure = λ now. now.blocks - now.blk;
+}

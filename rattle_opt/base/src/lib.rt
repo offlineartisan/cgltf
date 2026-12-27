@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved `#![total]` Regime A baseline Base64 decoder modeling upstream
+//! `jkuhlmann/cgltf` (`cgltf.h:1325-1370`, `cgltf_load_buffer_base64`):
+//! 5-way ASCII classification ladder + 1-byte-at-a-time bit-buffer loop.
+
+ghost { from native.List use get_or };
+ghost { from RattleIntegers.Integer use negsuc };
+
+/// Upstream 5-way character classification ladder matching `cgltf.h:1345-1351`.
+/// Returns 0..=63 for valid RFC 4648 Base64 characters, 255 (`0xFF`) otherwise.
+#[inline(always)]
+pub fn b64_classify_base(ch: u8) -> u8
+    ensures { result ≡ specs.b64_val_spec ch }
+{
+    if ch >= 65 && ch <= 90 {
+        ch - 65
+    } else if ch >= 97 && ch <= 122 {
+        (ch - 97) + 26
+    } else if ch >= 48 && ch <= 57 {
+        (ch - 48) + 52
+    } else if ch == 43 {
+        62
+    } else if ch == 47 {
+        63
+    } else {
+        255
+    }
+}
+
+/// Upstream 1-byte-at-a-time bit-buffer Base64 decoder (`cgltf.h:1336-1365`).
+/// Returns 0 on success (all `b64_needed_chars(out_size)` input bytes valid),
+/// or -1 on the first invalid byte.
+#[inline(never)]
+pub fn decode_base64_base(src: &[u8], dst: &mut [u8], out_size: usize) -> i32
+    requires {
+        (specs.b64_needed_chars out_size ≤ length src.now)
+        × (out_size ≤ length dst.old)
+    }
+    ensures {
+        (length dst.new ≡ length dst.old)
+        × ((result ≡ pos 0) ↔ (specs.b64_all_valid src.now (specs.b64_needed_chars out_size) ≡ true))
+        × ((result ≡ pos 0) → (i : ℕ) → i < out_size
+            → get_or dst.new i 0 ≡ specs.b64_out_byte_spec src.now i)
+        × ((result ≡ pos 0) ⊎ (result ≡ negsuc 0))
+    }
+{
+    let mut buffer: u32 = 0;
+    let mut buffer_bits: u32 = 0;
+    let mut src_pos: usize = 0;
+    let mut i: usize = 0;
+
+    'out: while i < out_size {
+        'fill: while buffer_bits < 8 {
+            let ch: u8 = src[src_pos];
+            src_pos += 1;
+
+            let idx: u8 = b64_classify_base(ch);
+            if idx >= 64 {
+                return -1;
+            }
+
+            buffer = (buffer << 6) | (idx as u32);
+            buffer_bits += 6;
+        }
+
+        dst[i] = ((buffer >> (buffer_bits - 8)) & 0xFF) as u8;
+        buffer_bits -= 8;
+        i += 1;
+    }
+
+    0
+}
+
+#[test]
+fn test_decode_base64_base()
+    panics_only_if { ⊤ }
+{
+    // "Man" -> "TWFu", "Ma" -> "TWE=", "M" -> "TQ=="
+    let src1: [u8; 4] = [84, 87, 70, 117]; // "TWFu"
+    let mut dst1: [u8; 3] = [0; 3];
+    assert!(decode_base64_base(&src1, &mut dst1, 3) == 0);
+    assert!(dst1[0] == 77 && dst1[1] == 97 && dst1[2] == 110);
+
+    let src2: [u8; 4] = [84, 87, 69, 61]; // "TWE="
+    let mut dst2: [u8; 2] = [0; 2];
+    assert!(decode_base64_base(&src2, &mut dst2, 2) == 0);
+    assert!(dst2[0] == 77 && dst2[1] == 97);
+
+    let src3: [u8; 4] = [84, 81, 61, 61]; // "TQ=="
+    let mut dst3: [u8; 1] = [0; 1];
+    assert!(decode_base64_base(&src3, &mut dst3, 1) == 0);
+    assert!(dst3[0] == 77);
+
+    // Invalid char ('=') inside required prefix -> -1
+    let src_bad: [u8; 4] = [84, 87, 61, 117];
+    let mut dst_bad: [u8; 3] = [0; 3];
+    assert!(decode_base64_base(&src_bad, &mut dst_bad, 3) == -1);
+}

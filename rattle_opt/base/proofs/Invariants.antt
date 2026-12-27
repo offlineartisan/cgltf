@@ -1,0 +1,59 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, eqb, false, length, ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌,
+    ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_or
+from Rattle.cgltf_base.crate.given use decode_base64_base-given
+from Rattle.cgltf_base.specs use
+    b64_all_valid, b64_needed_chars, b64_out_byte_spec, b64_rem_bits, b64_rem_val, b64_val_spec
+
+abbrev pub decode_base64_base {𝓁} : decode_base64_base-given {𝓁, _}
+decode_base64_base = record {
+    out = λ now.
+        (now.i ≤ now.out_size)
+        × (now.buffer_bits ≡ b64_rem_bits now.i)
+        × (now.src_pos ≡ b64_needed_chars now.i)
+        × (now.buffer % (2 ^ now.buffer_bits) ≡ b64_rem_val now.src.now now.i)
+        × (b64_all_valid now.src.now now.src_pos ≡ true)
+        × (length now.dst.old ≡ length now.args.dst.old)
+        × ((j : ℕ) → j < now.i → get_or now.dst.old j 0 ≡ b64_out_byte_spec now.src.now j);
+    out-measure = λ now. now.out_size - now.i;
+    fill = λ now.
+        (now.i < now.out_size)
+        × (b64_all_valid now.src.now now.src_pos ≡ true)
+        × (length now.dst.old ≡ length now.args.dst.old)
+        × ((j : ℕ) → j < now.i → get_or now.dst.old j 0 ≡ b64_out_byte_spec now.src.now j)
+        × ((now.i % 3 ≡ 0)
+            → ((now.buffer_bits ≡ 0) × (now.src_pos ≡ 4 * (now.i / 3)))
+              ⊎ (((now.buffer_bits ≡ 6)
+                  × (now.src_pos ≡ 4 * (now.i / 3) + 1)
+                  × (now.buffer % 64 ≡ b64_val_spec (get_or now.src.now (4 * (now.i / 3)) 0)))
+                 ⊎ ((now.buffer_bits ≡ 12)
+                    × (now.src_pos ≡ 4 * (now.i / 3) + 2)
+                    × (now.buffer % 4096
+                        ≡ b64_val_spec (get_or now.src.now (4 * (now.i / 3)) 0) * 64
+                          + b64_val_spec (get_or now.src.now (4 * (now.i / 3) + 1) 0)))))
+        × ((now.i % 3 ≡ 1)
+            → ((now.buffer_bits ≡ 4)
+               × (now.src_pos ≡ 4 * (now.i / 3) + 2)
+               × (now.buffer % 16 ≡ b64_val_spec (get_or now.src.now (4 * (now.i / 3) + 1) 0) % 16))
+              ⊎ ((now.buffer_bits ≡ 10)
+                 × (now.src_pos ≡ 4 * (now.i / 3) + 3)
+                 × (now.buffer % 1024
+                     ≡ (b64_val_spec (get_or now.src.now (4 * (now.i / 3) + 1) 0) % 16) * 64
+                       + b64_val_spec (get_or now.src.now (4 * (now.i / 3) + 2) 0))))
+        × ((now.i % 3 ≡ 2)
+            → ((now.buffer_bits ≡ 2)
+               × (now.src_pos ≡ 4 * (now.i / 3) + 3)
+               × (now.buffer % 4 ≡ b64_val_spec (get_or now.src.now (4 * (now.i / 3) + 2) 0) % 4))
+              ⊎ ((now.buffer_bits ≡ 8)
+                 × (now.src_pos ≡ 4 * (now.i / 3) + 4)
+                 × (now.buffer % 256
+                     ≡ (b64_val_spec (get_or now.src.now (4 * (now.i / 3) + 2) 0) % 4) * 64
+                       + b64_val_spec (get_or now.src.now (4 * (now.i / 3) + 3) 0))));
+    fill-measure = λ now. 8 - now.buffer_bits;
+}

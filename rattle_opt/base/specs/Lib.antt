@@ -1,0 +1,77 @@
+-- SPDX-License-Identifier: MIT
+-- Regime A specifications for Base64 decoding in `jkuhlmann/cgltf` (`cgltf_load_buffer_base64`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, eqb, false, inl, inr, leb, ltb, refl, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌,
+    ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_or
+from std.Path use ap, ◌∙◌
+
+-- Exact 256-entry RFC 4648 Base64 alphabet classification:
+-- 'A'..'Z' (65..90) -> 0..25, 'a'..'z' (97..122) -> 26..51,
+-- '0'..'9' (48..57) -> 52..61, '+' (43) -> 62, '/' (47) -> 63, all else -> 255.
+abbrev pub b64_val_spec : ℕ → ℕ
+b64_val_spec ch =
+    cond (leb 65 ch && leb ch 90) (ch - 65)
+        (cond (leb 97 ch && leb ch 122) (ch - 97 + 26)
+            (cond (leb 48 ch && leb ch 57) (ch - 48 + 52)
+                (cond (eqb ch 43) 62
+                    (cond (eqb ch 47) 63 255))))
+
+-- Number of Base64 characters consumed by `cgltf_load_buffer_base64` for `n` output bytes:
+-- 3k -> 4k, 3k+1 -> 4k+2, 3k+2 -> 4k+3.
+abbrev pub b64_needed_chars : ℕ → ℕ
+b64_needed_chars n =
+    (n / 3) * 4 + cond (eqb (n % 3) 0) 0 (n % 3 + 1)
+
+-- Whether every character in `src[0..k)` is a valid Base64 alphabet character (`< 64`).
+abbrev pub b64_all_valid : List ℕ → ℕ → Bool
+b64_all_valid _ zero = true
+b64_all_valid src (suc k) = b64_all_valid src k && ltb (b64_val_spec (get_or src k 0)) 64
+
+-- Exact decoded byte at output index `i` (valid when `b64_all_valid src (b64_needed_chars (i + 1))`).
+abbrev pub b64_out_byte_spec : List ℕ → ℕ → ℕ
+b64_out_byte_spec src i =
+    cond (eqb (i % 3) 0)
+        (b64_val_spec (get_or src (4 * (i / 3)) 0) * 4
+            + b64_val_spec (get_or src (4 * (i / 3) + 1) 0) / 16)
+        (cond (eqb (i % 3) 1)
+            ((b64_val_spec (get_or src (4 * (i / 3) + 1) 0) % 16) * 16
+                + b64_val_spec (get_or src (4 * (i / 3) + 2) 0) / 4)
+            ((b64_val_spec (get_or src (4 * (i / 3) + 2) 0) % 4) * 64
+                + b64_val_spec (get_or src (4 * (i / 3) + 3) 0)))
+
+-- Expected `buffer_bits` at the start of outer iteration `i`: 0, 4, 2 cyclically.
+abbrev pub b64_rem_bits : ℕ → ℕ
+b64_rem_bits i = cond (eqb (i % 3) 0) 0 (cond (eqb (i % 3) 1) 4 2)
+
+-- Expected low `b64_rem_bits i` bits held in `buffer` at the start of outer iteration `i`.
+abbrev pub b64_rem_val : List ℕ → ℕ → ℕ
+b64_rem_val src i =
+    cond (eqb (i % 3) 0) 0
+        (cond (eqb (i % 3) 1)
+            (b64_val_spec (get_or src (4 * (i / 3) + 1) 0) % 16)
+            (b64_val_spec (get_or src (4 * (i / 3) + 2) 0) % 4))
+
+-- Shared `b64_all_valid` structural lemmas (reused by both `cgltf_base` and `cgltf_opt`).
+pub b64_all_valid_false_of :
+    (src : List ℕ) (n j : ℕ) → j < n → 64 ≤ b64_val_spec (get_or src j 0)
+    → b64_all_valid src n ≡ false
+b64_all_valid_false_of _ zero _ hj _ = absurd (omega only hj)
+b64_all_valid_false_of src (suc k) j hj hbad =
+    let cases : (j < k) ⊎ (j ≡ k) = omega in
+    elim cases
+        [ inl lt ↦
+            let ih = b64_all_valid_false_of src k j lt hbad in
+            grind only (ih)
+        | inr eq ↦
+            grind only (eq, hbad)
+        ]
+
+pub b64_all_valid_step :
+    (src : List ℕ) (k : ℕ) → b64_all_valid src k ≡ true → b64_val_spec (get_or src k 0) < 64
+    → b64_all_valid src (k + 1) ≡ true
+b64_all_valid_step src k hprev hcur =
+    let eqs : k + 1 ≡ suc k = omega in
+    ap (b64_all_valid src) eqs ∙ grind only (hprev, hcur)

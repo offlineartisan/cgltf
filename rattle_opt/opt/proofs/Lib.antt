@@ -1,0 +1,551 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, bit_and, bit_or, cond, eqb, false, inl, inr, leb, length, ltb, not,
+    pos, refl, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌↔◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleIntegers.Integer use neg_ℤ, negsuc
+from RattleIntegers.Proofs.Integer use integers
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use
+    check_list_from, check_list_from_sound, get_elem_to_get_or
+from Rattle.dsp_core.specs.Lemmas.ScheduleAlgebra use bit_and_two_pow_sub_one
+from native.Bits use bit_laws, digit_laws, mul-two-pow-bit_or, test_bit, test_bit_def, test_bit_of_lt-two-pow
+from native.List use elements, get_elem?, get_or, lengths, set
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cgltf_base.specs use
+    b64_all_valid, b64_all_valid_false_of, b64_all_valid_step, b64_needed_chars,
+    b64_out_byte_spec, b64_val_spec
+from Rattle.cgltf_opt.crate.contracts use tables-B64_LUT-value
+from Rattle.cgltf_opt.crate.needs use
+    b64_or_invalid4-returns-goal,
+    decode_base64_opt-returns-then-b64_or_invalid4-goal,
+    decode_base64_opt-blocks-preserved-goal,
+    decode_base64_opt-returns-then-b64_or_invalid4-2-goal,
+    decode_base64_opt-returns-then-b64_or_invalid4-3-goal,
+    decode_base64_opt-returns-goal,
+    decode_base64_sc_opt-returns-then-a-ge64-goal,
+    decode_base64_sc_opt-returns-then-b-ge64-goal,
+    decode_base64_sc_opt-returns-then-c-ge64-goal,
+    decode_base64_sc_opt-returns-then-d-ge64-goal,
+    decode_base64_sc_opt-blocks-preserved-goal,
+    decode_base64_sc_opt-returns-then-a-ge64-2-goal,
+    decode_base64_sc_opt-returns-then-b-ge64-2-goal,
+    decode_base64_sc_opt-returns-then-a-ge64-3-goal,
+    decode_base64_sc_opt-returns-then-b-ge64-3-goal,
+    decode_base64_sc_opt-returns-then-c-ge64-2-goal,
+    decode_base64_sc_opt-returns-goal
+
+pub ruleset default_tactic = (with_elements, with_powers, elements, lengths, bit_and_two_pow_sub_one, integers)
+
+-- Reflective O(256) verification of all 256 entries of `B64_LUT` via `dsp_core.IntSimdLanes`.
+pub b64_lut_table_exact {𝓁} :
+    (ch : ℕ) → ch < 256 → get_or (tables-B64_LUT-value {𝓁}) ch 0 ≡ b64_val_spec ch
+b64_lut_table_exact ch hlt =
+    let ok : check_list_from (tables-B64_LUT-value {𝓁}) b64_val_spec 0 ≡ true = refl in
+    let h = check_list_from_sound (tables-B64_LUT-value {𝓁}) b64_val_spec 0 ch ok omega in
+    let eq0 : 0 + ch ≡ ch = omega in
+    h ∙ ap b64_val_spec eq0
+
+-- Helper to connect `lookup_res ≡ b64_val_spec elem` + `get_elem? src idx ≡ some elem` + `idx ≡ k`.
+lookup_at :
+    (src : List ℕ) (idx k elem res : ℕ)
+    → res ≡ b64_val_spec elem
+    → get_elem? src idx ≡ some elem
+    → idx ≡ k
+    → res ≡ b64_val_spec (get_or src k 0)
+lookup_at src idx k elem res hres helem hidx =
+    hres ∙ ap b64_val_spec (get_elem_to_get_or src idx elem helem ∙ ap (λ i. get_or src i 0) hidx)
+
+b64_all_valid_step_at :
+    (src : List ℕ) (k m : ℕ) → m ≡ k + 1
+    → b64_all_valid src k ≡ true → b64_val_spec (get_or src k 0) < 64
+    → b64_all_valid src m ≡ true
+b64_all_valid_step_at src k m hm hprev hcur =
+    ap (b64_all_valid src) hm ∙ b64_all_valid_step src k hprev hcur
+
+-- Bit-7 characterization for valid (<64) vs invalid (255) LUT entries.
+bit7_val : (x : ℕ) → (x < 64) ⊎ (x ≡ 255) → test_bit x 7 ≡ not (ltb x 64)
+bit7_val x (inl hlt) =
+    let t : test_bit x 7 ≡ false = test_bit_of_lt-two-pow 6 x 7 hlt omega in
+    grind only (t, hlt)
+bit7_val x (inr heq) =
+    let t : test_bit 255 7 ≡ true = test_bit_def 255 7 in
+    grind only (t, heq)
+
+pub b64_or_invalid4-returns {𝓁} : b64_or_invalid4-returns-goal {𝓁}
+b64_or_invalid4-returns known =
+    let ta = bit7_val known.args.a known.requires.0 in
+    let tb = bit7_val known.args.b known.requires.1 in
+    let tc = bit7_val known.args.c known.requires.2 in
+    let td = bit7_val known.args.d known.requires.3 in
+    let z = bit_or (bit_or known.args.a known.args.b) (bit_or known.args.c known.args.d) in
+    let tz : test_bit z 7 ≡ not (ltb known.args.a 64 && ltb known.args.b 64 && ltb known.args.c 64 && ltb known.args.d 64) =
+        grind (bit_laws, ta, tb, tc, td) in
+    let hand : bit_and z 128 ≡ cond (test_bit z 7) 128 0 =
+        grind (bit_laws, digit_laws) in
+    grind only (tz, hand)
+
+-- 4x6-bit -> 3x8-bit packing identities matching `b64_out_byte_spec`.
+b64_pack0 : (a b : ℕ) → a < 64 → b < 64 → bit_or ((a * 4) % 256) (b / 16) ≡ a * 4 + b / 16
+b64_pack0 a b ha hb =
+    let hm : (a * 4) % 256 ≡ a * 4 = omega only ha in
+    let s = mul-two-pow-bit_or 2 a (b / 16) (omega only hb) in
+    ap (λ x. bit_or x (b / 16)) hm ∙ s
+
+b64_pack1 : (b c : ℕ) → b < 64 → c < 64 → bit_or (((bit_and b 15) * 16) % 256) (c / 4) ≡ (b % 16) * 16 + c / 4
+b64_pack1 b c hb hc =
+    let hmask : bit_and b 15 ≡ b % 16 = bit_and_two_pow_sub_one 4 b in
+    let hm : ((b % 16) * 16) % 256 ≡ (b % 16) * 16 = omega in
+    let s = mul-two-pow-bit_or 4 (b % 16) (c / 4) (omega only hc) in
+    ap (λ x. bit_or ((x * 16) % 256) (c / 4)) hmask ∙ ap (λ x. bit_or x (c / 4)) hm ∙ s
+
+b64_pack2 : (c d : ℕ) → c < 64 → d < 64 → bit_or (((bit_and c 3) * 64) % 256) d ≡ (c % 4) * 64 + d
+b64_pack2 c d hc hd =
+    let hmask : bit_and c 3 ≡ c % 4 = bit_and_two_pow_sub_one 2 c in
+    let hm : ((c % 4) * 64) % 256 ≡ (c % 4) * 64 = omega in
+    let s = mul-two-pow-bit_or 6 (c % 4) d hd in
+    ap (λ x. bit_or ((x * 64) % 256) d) hmask ∙ ap (λ x. bit_or x d) hm ∙ s
+
+-- Shared error-return postcondition helper.
+err_ret_post :
+    (src dst_old dst_new : List ℕ) (out_size bad_idx : ℕ)
+    → length dst_new ≡ length dst_old
+    → bad_idx < b64_needed_chars out_size
+    → 64 ≤ b64_val_spec (get_or src bad_idx 0)
+    → (length dst_new ≡ length dst_old)
+      × ((neg_ℤ (pos 1) ≡ pos 0) ↔ (b64_all_valid src (b64_needed_chars out_size) ≡ true))
+      × ((neg_ℤ (pos 1) ≡ pos 0) → (i : ℕ) → i < out_size → get_or dst_new i 0 ≡ b64_out_byte_spec src i)
+      × ((neg_ℤ (pos 1) ≡ pos 0) ⊎ (neg_ℤ (pos 1) ≡ negsuc 0))
+err_ret_post src dst_old dst_new out_size bad_idx hlen hlt hbad =
+    let hfalse = b64_all_valid_false_of src (b64_needed_chars out_size) bad_idx hlt hbad in
+    let hneg : neg_ℤ (pos 1) ≡ negsuc 0 = grind (integers) in
+    ( hlen
+    , ( λ h. absurd (grind (h, integers))
+      , λ ht. absurd (grind only (ht, hfalse))
+      )
+    , λ h. absurd (grind (h, integers))
+    , inr hneg
+    )
+
+-- Shared bulk 4->3 block preservation helper.
+blocks_step_post :
+    (src dst_old dst_cur : List ℕ) (out_size blk a b c d : ℕ)
+    → blk < out_size / 3
+    → b64_all_valid src (4 * blk) ≡ true
+    → length dst_cur ≡ length dst_old
+    → out_size ≤ length dst_old
+    → ((j : ℕ) → j < 3 * blk → get_or dst_cur j 0 ≡ b64_out_byte_spec src j)
+    → a ≡ b64_val_spec (get_or src (4 * blk) 0) → a < 64
+    → b ≡ b64_val_spec (get_or src (4 * blk + 1) 0) → b < 64
+    → c ≡ b64_val_spec (get_or src (4 * blk + 2) 0) → c < 64
+    → d ≡ b64_val_spec (get_or src (4 * blk + 3) 0) → d < 64
+    → let d0 = 3 * blk in
+      let v0 = bit_or ((a * 4) % 256) (b / 16) in
+      let v1 = bit_or (((bit_and b 15) * 16) % 256) (c / 4) in
+      let v2 = bit_or (((bit_and c 3) * 64) % 256) d in
+      let dst' = set (set (set dst_cur d0 v0) (d0 + 1) v1) (d0 + 2) v2 in
+      (blk + 1 ≤ out_size / 3)
+      × (b64_all_valid src (4 * (blk + 1)) ≡ true)
+      × (length dst' ≡ length dst_old)
+      × ((j : ℕ) → j < 3 * (blk + 1) → get_or dst' j 0 ≡ b64_out_byte_spec src j)
+blocks_step_post src dst_old dst_cur out_size blk a b c d hblk hval hlen hout hprev ha ha64 hb hb64 hc hc64 hd hd64 =
+    let s1 = b64_all_valid_step_at src (4 * blk) (4 * blk + 1) omega hval (grind only (ha, ha64)) in
+    let s2 = b64_all_valid_step_at src (4 * blk + 1) (4 * blk + 2) omega s1 (grind only (hb, hb64)) in
+    let s3 = b64_all_valid_step_at src (4 * blk + 2) (4 * blk + 3) omega s2 (grind only (hc, hc64)) in
+    let hval' = b64_all_valid_step_at src (4 * blk + 3) (4 * (blk + 1)) omega s3 (grind only (hd, hd64)) in
+    let p0 = b64_pack0 a b ha64 hb64 in
+    let p1 = b64_pack1 b c hb64 hc64 in
+    let p2 = b64_pack2 c d hc64 hd64 in
+    let d0 = 3 * blk in
+    let hd_lt : d0 + 2 < length dst_cur = omega (hblk, hlen, hout) in
+    let hlen' : length (set (set (set dst_cur d0 (bit_or ((a * 4) % 256) (b / 16))) (d0 + 1) (bit_or (((bit_and b 15) * 16) % 256) (c / 4))) (d0 + 2) (bit_or (((bit_and c 3) * 64) % 256) d)) ≡ length dst_old =
+        grind (lengths, hlen) in
+    ( omega only hblk
+    , hval'
+    , hlen'
+    , λ j hj.
+        let cs : (j < d0) ⊎ ((j ≡ d0) ⊎ ((j ≡ d0 + 1) ⊎ (j ≡ d0 + 2))) = omega only hj in
+        elim cs
+            [ inl lt ↦ grind (elements, lengths, hprev j lt, hd_lt, lt)
+            | inr cs1 ↦
+                elim cs1
+                    [ inl e0 ↦
+                        let hspec : b64_out_byte_spec src j ≡ a * 4 + b / 16 = grind only (e0, ha, hb) in
+                        grind (elements, lengths, p0, hspec, hd_lt, e0)
+                    | inr cs2 ↦
+                        elim cs2
+                            [ inl e1 ↦
+                                let hspec : b64_out_byte_spec src j ≡ (b % 16) * 16 + c / 4 = grind only (e1, hb, hc) in
+                                grind (elements, lengths, p1, hspec, hd_lt, e1)
+                            | inr e2 ↦
+                                let hspec : b64_out_byte_spec src j ≡ (c % 4) * 64 + d = grind only (e2, hc, hd) in
+                                grind (elements, lengths, p2, hspec, hd_lt, e2)
+                            ]
+                    ]
+            ]
+    )
+
+-- ============================================================================
+-- 1. Proofs for `decode_base64_opt` (bitwise-OR sign-bit invalid check)
+-- ============================================================================
+
+pub decode_base64_opt-returns-then-b64_or_invalid4 {𝓁} : decode_base64_opt-returns-then-b64_or_invalid4-goal {𝓁}
+decode_base64_opt-returns-then-b64_or_invalid4 known =
+    let s = known.s.result in
+    let hlen : length known.args.dst.new ≡ length known.args.dst.old =
+        grind only (known.end-dst, known.blocks-2.invariant.2) in
+    let ha = lookup_at known.args.src.now s s known.element-src.value known.b64_lookup_opt-a.result known.b64_lookup_opt-a.ensures.value.0 known.element-src.is refl in
+    let hb = lookup_at known.args.src.now (s + 1) (s + 1) known.element-src-2.value known.b64_lookup_opt-b.result known.b64_lookup_opt-b.ensures.value.0 known.element-src-2.is refl in
+    let hc = lookup_at known.args.src.now (s + 2) (s + 2) known.element-src-3.value known.b64_lookup_opt-c.result known.b64_lookup_opt-c.ensures.value.0 known.element-src-3.is refl in
+    let hd = lookup_at known.args.src.now (s + 3) (s + 3) known.element-src-4.value known.b64_lookup_opt-d.result known.b64_lookup_opt-d.ensures.value.0 known.element-src-4.is refl in
+    let cbad : (64 ≤ known.b64_lookup_opt-a.result) ⊎ ((64 ≤ known.b64_lookup_opt-b.result) ⊎ ((64 ≤ known.b64_lookup_opt-c.result) ⊎ (64 ≤ known.b64_lookup_opt-d.result))) =
+        grind only (known.b64_or_invalid4.ensures.value, known.if-b64_or_invalid4.is) in
+    elim cbad
+        [ inl ba ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size s hlen
+            (grind only (known.blocks.is, known.blocks-test.is, known.s.is)) (grind only (ha, ba))
+        | inr cb1 ↦
+            elim cb1
+                [ inl bb ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (s + 1) hlen
+                    (grind only (known.blocks.is, known.blocks-test.is, known.s.is)) (grind only (hb, bb))
+                | inr cb2 ↦
+                    elim cb2
+                        [ inl bc ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (s + 2) hlen
+                            (grind only (known.blocks.is, known.blocks-test.is, known.s.is)) (grind only (hc, bc))
+                        | inr bd ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (s + 3) hlen
+                            (grind only (known.blocks.is, known.blocks-test.is, known.s.is)) (grind only (hd, bd))
+                        ]
+                ]
+        ]
+
+pub decode_base64_opt-blocks-preserved {𝓁} : decode_base64_opt-blocks-preserved-goal {𝓁}
+decode_base64_opt-blocks-preserved known =
+    let inv = known.blocks-2.invariant in
+    let s = known.s.result in
+    let b = known.blocks-2.blk in
+    let ha = lookup_at known.args.src.now s (4 * b) known.element-src.value known.b64_lookup_opt-a.result known.b64_lookup_opt-a.ensures.value.0 known.element-src.is known.s.is in
+    let hb = lookup_at known.args.src.now (s + 1) (4 * b + 1) known.element-src-2.value known.b64_lookup_opt-b.result known.b64_lookup_opt-b.ensures.value.0 known.element-src-2.is (omega only known.s.is) in
+    let hc = lookup_at known.args.src.now (s + 2) (4 * b + 2) known.element-src-3.value known.b64_lookup_opt-c.result known.b64_lookup_opt-c.ensures.value.0 known.element-src-3.is (omega only known.s.is) in
+    let hd = lookup_at known.args.src.now (s + 3) (4 * b + 3) known.element-src-4.value known.b64_lookup_opt-d.result known.b64_lookup_opt-d.ensures.value.0 known.element-src-4.is (omega only known.s.is) in
+    let hok : (known.b64_lookup_opt-a.result < 64) × (known.b64_lookup_opt-b.result < 64) × (known.b64_lookup_opt-c.result < 64) × (known.b64_lookup_opt-d.result < 64) =
+        grind only (known.b64_or_invalid4.ensures.value, known.if-b64_or_invalid4.is) in
+    let res = blocks_step_post known.args.src.now known.args.dst.old known.blocks-2.dst known.args.out_size b
+        known.b64_lookup_opt-a.result known.b64_lookup_opt-b.result known.b64_lookup_opt-c.result known.b64_lookup_opt-d.result
+        (omega (known.blocks.is, known.blocks-test.is)) inv.1 inv.2 known.requires.1 inv.3
+        ha hok.0 hb hok.1 hc hok.2 hd hok.3 in
+    ( grind only (res.0, known.blocks.is, known.blk.is)
+    , grind only (res.1, known.blk.is)
+    , grind only (res.2, known.d_off.is, with_powers)
+    , λ j hj. grind only (res.3 j (omega (hj, known.blk.is)), known.d_off.is, with_powers)
+    )
+
+pub decode_base64_opt-returns-then-b64_or_invalid4-2 {𝓁} : decode_base64_opt-returns-then-b64_or_invalid4-2-goal {𝓁}
+decode_base64_opt-returns-then-b64_or_invalid4-2 known =
+    let ts = known.tail_s.result in
+    let hlen : length known.args.dst.new ≡ length known.args.dst.old =
+        grind only (known.end-dst, known.blocks-2.invariant.2) in
+    let ha = lookup_at known.args.src.now ts ts known.element-src.value known.b64_lookup_opt-a-then-rem-eq1.result known.b64_lookup_opt-a-then-rem-eq1.ensures.value.0 known.element-src.is refl in
+    let hb = lookup_at known.args.src.now (ts + 1) (ts + 1) known.element-src-2.value known.b64_lookup_opt-b-then-rem-eq1.result known.b64_lookup_opt-b-then-rem-eq1.ensures.value.0 known.element-src-2.is refl in
+    let cbad : (64 ≤ known.b64_lookup_opt-a-then-rem-eq1.result) ⊎ (64 ≤ known.b64_lookup_opt-b-then-rem-eq1.result) =
+        grind only (known.b64_or_invalid4-then-rem-eq1.ensures.value, known.if-b64_or_invalid4-then-rem-eq1.is) in
+    elim cbad
+        [ inl ba ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size ts hlen
+            (grind only (known.blocks.is, known.rem.is, known.if-rem-eq1.is, known.tail_s.is)) (grind only (ha, ba))
+        | inr bb ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (ts + 1) hlen
+            (grind only (known.blocks.is, known.rem.is, known.if-rem-eq1.is, known.tail_s.is)) (grind only (hb, bb))
+        ]
+
+pub decode_base64_opt-returns-then-b64_or_invalid4-3 {𝓁} : decode_base64_opt-returns-then-b64_or_invalid4-3-goal {𝓁}
+decode_base64_opt-returns-then-b64_or_invalid4-3 known =
+    let ts = known.tail_s.result in
+    let hlen : length known.args.dst.new ≡ length known.args.dst.old =
+        grind only (known.end-dst, known.blocks-2.invariant.2) in
+    let ha = lookup_at known.args.src.now ts ts known.element-src.value known.b64_lookup_opt-a-then-rem-eq2.result known.b64_lookup_opt-a-then-rem-eq2.ensures.value.0 known.element-src.is refl in
+    let hb = lookup_at known.args.src.now (ts + 1) (ts + 1) known.element-src-2.value known.b64_lookup_opt-b-then-rem-eq2.result known.b64_lookup_opt-b-then-rem-eq2.ensures.value.0 known.element-src-2.is refl in
+    let hc = lookup_at known.args.src.now (ts + 2) (ts + 2) known.element-src-3.value known.b64_lookup_opt-c-then-rem-eq2.result known.b64_lookup_opt-c-then-rem-eq2.ensures.value.0 known.element-src-3.is refl in
+    let cbad : (64 ≤ known.b64_lookup_opt-a-then-rem-eq2.result) ⊎ ((64 ≤ known.b64_lookup_opt-b-then-rem-eq2.result) ⊎ (64 ≤ known.b64_lookup_opt-c-then-rem-eq2.result)) =
+        grind only (known.b64_or_invalid4-then-rem-eq2.ensures.value, known.if-b64_or_invalid4-then-rem-eq2.is) in
+    elim cbad
+        [ inl ba ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size ts hlen
+            (grind only (known.blocks.is, known.rem.is, known.if-rem-eq2.is, known.tail_s.is)) (grind only (ha, ba))
+        | inr cb1 ↦
+            elim cb1
+                [ inl bb ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (ts + 1) hlen
+                    (grind only (known.blocks.is, known.rem.is, known.if-rem-eq2.is, known.tail_s.is)) (grind only (hb, bb))
+                | inr bc ↦ err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (ts + 2) hlen
+                    (grind only (known.blocks.is, known.rem.is, known.if-rem-eq2.is, known.tail_s.is)) (grind only (hc, bc))
+                ]
+        ]
+
+pub decode_base64_opt-returns {𝓁} : decode_base64_opt-returns-goal {𝓁}
+decode_base64_opt-returns known =
+    let inv = known.blocks-2.invariant in
+    let blks = known.blocks.result in
+    let hblk_eq : known.blocks-2.blk ≡ blks = omega (inv.0, known.blocks-test.is) in
+    let hval_pre : b64_all_valid known.args.src.now (4 * blks) ≡ true =
+        grind only (inv.1, hblk_eq) in
+    let hprev : (j : ℕ) → j < 3 * blks → get_or known.blocks-2.dst j 0 ≡ b64_out_byte_spec known.args.src.now j =
+        λ j hj. inv.3 j (omega (hj, hblk_eq)) in
+    let hlen_ok : length known.args.dst.new ≡ length known.args.dst.old =
+        grind only (known.end-dst, known.if-rem-eq1.dst-keeps_length, inv.2) in
+    elim known.if-rem-eq1.branch
+        [ inl w1 ↦
+            let ts = known.tail_s.result in
+            let td = known.tail_d.result in
+            let ha = lookup_at known.args.src.now ts (4 * blks) w1.element-src.value w1.b64_lookup_opt-a-then-rem-eq1.result w1.b64_lookup_opt-a-then-rem-eq1.ensures.value.0 w1.element-src.is known.tail_s.is in
+            let hb = lookup_at known.args.src.now (ts + 1) (4 * blks + 1) w1.element-src-2.value w1.b64_lookup_opt-b-then-rem-eq1.result w1.b64_lookup_opt-b-then-rem-eq1.ensures.value.0 w1.element-src-2.is (omega only known.tail_s.is) in
+            let hok : (w1.b64_lookup_opt-a-then-rem-eq1.result < 64) × (w1.b64_lookup_opt-b-then-rem-eq1.result < 64) =
+                grind only (w1.b64_or_invalid4-then-rem-eq1.ensures.value, w1.if-b64_or_invalid4-then-rem-eq1.is) in
+            let s1 = b64_all_valid_step_at known.args.src.now (4 * blks) (4 * blks + 1) omega hval_pre (grind only (ha, hok.0)) in
+            let s2 = b64_all_valid_step_at known.args.src.now (4 * blks + 1) (4 * blks + 2) omega s1 (grind only (hb, hok.1)) in
+            let hneed : b64_needed_chars known.args.out_size ≡ 4 * blks + 2 =
+                grind only (known.blocks.is, known.rem.is, w1.if-rem-eq1.is) in
+            let hall : b64_all_valid known.args.src.now (b64_needed_chars known.args.out_size) ≡ true =
+                ap (b64_all_valid known.args.src.now) hneed ∙ s2 in
+            let p0 = b64_pack0 w1.b64_lookup_opt-a-then-rem-eq1.result w1.b64_lookup_opt-b-then-rem-eq1.result hok.0 hok.1 in
+            let htd_lt : td < length known.blocks-2.dst = omega (known.blocks.is, known.rem.is, w1.if-rem-eq1.is, known.tail_d.is, inv.2, known.requires.1) in
+            ( hlen_ok
+            , (λ _. hall, λ _. refl)
+            , λ _ i hi.
+                let hc : (i < td) ⊎ (i ≡ td) = omega (hi, known.blocks.is, known.rem.is, w1.if-rem-eq1.is, known.tail_d.is) in
+                elim hc
+                    [ inl lt ↦ grind (elements, known.end-dst, w1.dst-is, hprev i (omega (lt, known.tail_d.is)), htd_lt, lt)
+                    | inr eq ↦
+                        let hspec : b64_out_byte_spec known.args.src.now i ≡ w1.b64_lookup_opt-a-then-rem-eq1.result * 4 + w1.b64_lookup_opt-b-then-rem-eq1.result / 16 =
+                            grind only (eq, known.tail_d.is, ha, hb) in
+                        grind (elements, with_powers, known.end-dst, w1.dst-is, p0, hspec, htd_lt, eq)
+                    ]
+            , inl refl
+            )
+        | inr w1 ↦
+            elim w1.if-rem-eq2.branch
+                [ inl w2 ↦
+                    let ts = known.tail_s.result in
+                    let td = known.tail_d.result in
+                    let ha = lookup_at known.args.src.now ts (4 * blks) w2.element-src.value w2.b64_lookup_opt-a-then-rem-eq2.result w2.b64_lookup_opt-a-then-rem-eq2.ensures.value.0 w2.element-src.is known.tail_s.is in
+                    let hb = lookup_at known.args.src.now (ts + 1) (4 * blks + 1) w2.element-src-2.value w2.b64_lookup_opt-b-then-rem-eq2.result w2.b64_lookup_opt-b-then-rem-eq2.ensures.value.0 w2.element-src-2.is (omega only known.tail_s.is) in
+                    let hc = lookup_at known.args.src.now (ts + 2) (4 * blks + 2) w2.element-src-3.value w2.b64_lookup_opt-c-then-rem-eq2.result w2.b64_lookup_opt-c-then-rem-eq2.ensures.value.0 w2.element-src-3.is (omega only known.tail_s.is) in
+                    let hok : (w2.b64_lookup_opt-a-then-rem-eq2.result < 64) × (w2.b64_lookup_opt-b-then-rem-eq2.result < 64) × (w2.b64_lookup_opt-c-then-rem-eq2.result < 64) =
+                        grind only (w2.b64_or_invalid4-then-rem-eq2.ensures.value, w2.if-b64_or_invalid4-then-rem-eq2.is) in
+                    let s1 = b64_all_valid_step_at known.args.src.now (4 * blks) (4 * blks + 1) omega hval_pre (grind only (ha, hok.0)) in
+                    let s2 = b64_all_valid_step_at known.args.src.now (4 * blks + 1) (4 * blks + 2) omega s1 (grind only (hb, hok.1)) in
+                    let s3 = b64_all_valid_step_at known.args.src.now (4 * blks + 2) (4 * blks + 3) omega s2 (grind only (hc, hok.2)) in
+                    let hneed : b64_needed_chars known.args.out_size ≡ 4 * blks + 3 =
+                        grind only (known.blocks.is, known.rem.is, w2.if-rem-eq2.is) in
+                    let hall : b64_all_valid known.args.src.now (b64_needed_chars known.args.out_size) ≡ true =
+                        ap (b64_all_valid known.args.src.now) hneed ∙ s3 in
+                    let p0 = b64_pack0 w2.b64_lookup_opt-a-then-rem-eq2.result w2.b64_lookup_opt-b-then-rem-eq2.result hok.0 hok.1 in
+                    let p1 = b64_pack1 w2.b64_lookup_opt-b-then-rem-eq2.result w2.b64_lookup_opt-c-then-rem-eq2.result hok.1 hok.2 in
+                    let htd_lt : td + 1 < length known.blocks-2.dst = omega (known.blocks.is, known.rem.is, w2.if-rem-eq2.is, known.tail_d.is, inv.2, known.requires.1) in
+                    ( hlen_ok
+                    , (λ _. hall, λ _. refl)
+                    , λ _ i hi.
+                        let hci : (i < td) ⊎ ((i ≡ td) ⊎ (i ≡ td + 1)) = omega (hi, known.blocks.is, known.rem.is, w2.if-rem-eq2.is, known.tail_d.is) in
+                        elim hci
+                            [ inl lt ↦ grind (elements, lengths, known.end-dst, w1.dst-is, w2.dst-is, hprev i (omega (lt, known.tail_d.is)), htd_lt, lt)
+                            | inr hci1 ↦
+                                elim hci1
+                                    [ inl eq0 ↦
+                                        let hspec : b64_out_byte_spec known.args.src.now i ≡ w2.b64_lookup_opt-a-then-rem-eq2.result * 4 + w2.b64_lookup_opt-b-then-rem-eq2.result / 16 =
+                                            grind only (eq0, known.tail_d.is, ha, hb) in
+                                        grind (elements, lengths, with_powers, known.end-dst, w1.dst-is, w2.dst-is, p0, hspec, htd_lt, eq0)
+                                    | inr eq1 ↦
+                                        let hspec : b64_out_byte_spec known.args.src.now i ≡ (w2.b64_lookup_opt-b-then-rem-eq2.result % 16) * 16 + w2.b64_lookup_opt-c-then-rem-eq2.result / 4 =
+                                            grind only (eq1, known.tail_d.is, hb, hc) in
+                                        grind (elements, lengths, with_powers, known.end-dst, w1.dst-is, w2.dst-is, p1, hspec, htd_lt, eq1)
+                                    ]
+                            ]
+                    , inl refl
+                    )
+                | inr w2 ↦
+                    let hrem0 : known.rem.result ≡ 0 = grind only (known.rem.is, w1.if-rem-eq1.is, w2.if-rem-eq2.is) in
+                    let hneed : b64_needed_chars known.args.out_size ≡ 4 * blks =
+                        grind only (known.blocks.is, known.rem.is, hrem0) in
+                    let hall : b64_all_valid known.args.src.now (b64_needed_chars known.args.out_size) ≡ true =
+                        ap (b64_all_valid known.args.src.now) hneed ∙ hval_pre in
+                    ( hlen_ok
+                    , (λ _. hall, λ _. refl)
+                    , λ _ i hi. grind only (known.end-dst, w1.dst-is, w2.dst-is, hprev i (omega (hi, known.blocks.is, known.rem.is, hrem0)))
+                    , inl refl
+                    )
+                ]
+        ]
+
+-- ============================================================================
+-- 2. Proofs for `decode_base64_sc_opt` (strict short-circuit zero-over-read)
+-- ============================================================================
+
+pub decode_base64_sc_opt-returns-then-a-ge64 {𝓁} : decode_base64_sc_opt-returns-then-a-ge64-goal {𝓁}
+decode_base64_sc_opt-returns-then-a-ge64 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size known.s.result
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.blocks-test.is, known.s.is))
+        (grind only (known.if-a-ge64.is, lookup_at known.args.src.now known.s.result known.s.result known.element-src.value known.b64_lookup_opt-a.result known.b64_lookup_opt-a.ensures.value.0 known.element-src.is refl))
+
+pub decode_base64_sc_opt-returns-then-b-ge64 {𝓁} : decode_base64_sc_opt-returns-then-b-ge64-goal {𝓁}
+decode_base64_sc_opt-returns-then-b-ge64 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (known.s.result + 1)
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.blocks-test.is, known.s.is))
+        (grind only (known.if-b-ge64.is, lookup_at known.args.src.now (known.s.result + 1) (known.s.result + 1) known.element-src-2.value known.b64_lookup_opt-b.result known.b64_lookup_opt-b.ensures.value.0 known.element-src-2.is refl))
+
+pub decode_base64_sc_opt-returns-then-c-ge64 {𝓁} : decode_base64_sc_opt-returns-then-c-ge64-goal {𝓁}
+decode_base64_sc_opt-returns-then-c-ge64 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (known.s.result + 2)
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.blocks-test.is, known.s.is))
+        (grind only (known.if-c-ge64.is, lookup_at known.args.src.now (known.s.result + 2) (known.s.result + 2) known.element-src-3.value known.b64_lookup_opt-c.result known.b64_lookup_opt-c.ensures.value.0 known.element-src-3.is refl))
+
+pub decode_base64_sc_opt-returns-then-d-ge64 {𝓁} : decode_base64_sc_opt-returns-then-d-ge64-goal {𝓁}
+decode_base64_sc_opt-returns-then-d-ge64 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (known.s.result + 3)
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.blocks-test.is, known.s.is))
+        (grind only (known.if-d-ge64.is, lookup_at known.args.src.now (known.s.result + 3) (known.s.result + 3) known.element-src-4.value known.b64_lookup_opt-d.result known.b64_lookup_opt-d.ensures.value.0 known.element-src-4.is refl))
+
+pub decode_base64_sc_opt-blocks-preserved {𝓁} : decode_base64_sc_opt-blocks-preserved-goal {𝓁}
+decode_base64_sc_opt-blocks-preserved known =
+    let inv = known.blocks-2.invariant in
+    let s = known.s.result in
+    let b = known.blocks-2.blk in
+    let ha = lookup_at known.args.src.now s (4 * b) known.element-src.value known.b64_lookup_opt-a.result known.b64_lookup_opt-a.ensures.value.0 known.element-src.is known.s.is in
+    let hb = lookup_at known.args.src.now (s + 1) (4 * b + 1) known.element-src-2.value known.b64_lookup_opt-b.result known.b64_lookup_opt-b.ensures.value.0 known.element-src-2.is (omega only known.s.is) in
+    let hc = lookup_at known.args.src.now (s + 2) (4 * b + 2) known.element-src-3.value known.b64_lookup_opt-c.result known.b64_lookup_opt-c.ensures.value.0 known.element-src-3.is (omega only known.s.is) in
+    let hd = lookup_at known.args.src.now (s + 3) (4 * b + 3) known.element-src-4.value known.b64_lookup_opt-d.result known.b64_lookup_opt-d.ensures.value.0 known.element-src-4.is (omega only known.s.is) in
+    let res = blocks_step_post known.args.src.now known.args.dst.old known.blocks-2.dst known.args.out_size b
+        known.b64_lookup_opt-a.result known.b64_lookup_opt-b.result known.b64_lookup_opt-c.result known.b64_lookup_opt-d.result
+        (omega (known.blocks.is, known.blocks-test.is)) inv.1 inv.2 known.requires.1 inv.3
+        ha known.if-a-ge64.is hb known.if-b-ge64.is hc known.if-c-ge64.is hd known.if-d-ge64.is in
+    ( grind only (res.0, known.blocks.is, known.blk.is)
+    , grind only (res.1, known.blk.is)
+    , grind only (res.2, known.d_off.is, with_powers)
+    , λ j hj. grind only (res.3 j (omega (hj, known.blk.is)), known.d_off.is, with_powers)
+    )
+
+pub decode_base64_sc_opt-returns-then-a-ge64-2 {𝓁} : decode_base64_sc_opt-returns-then-a-ge64-2-goal {𝓁}
+decode_base64_sc_opt-returns-then-a-ge64-2 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size known.tail_s.result
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.rem.is, known.if-rem-eq1.is, known.tail_s.is))
+        (grind only (known.if-a-ge64-then-rem-eq1.is, lookup_at known.args.src.now known.tail_s.result known.tail_s.result known.element-src.value known.b64_lookup_opt-a-then-rem-eq1.result known.b64_lookup_opt-a-then-rem-eq1.ensures.value.0 known.element-src.is refl))
+
+pub decode_base64_sc_opt-returns-then-b-ge64-2 {𝓁} : decode_base64_sc_opt-returns-then-b-ge64-2-goal {𝓁}
+decode_base64_sc_opt-returns-then-b-ge64-2 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (known.tail_s.result + 1)
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.rem.is, known.if-rem-eq1.is, known.tail_s.is))
+        (grind only (known.if-b-ge64-then-rem-eq1.is, lookup_at known.args.src.now (known.tail_s.result + 1) (known.tail_s.result + 1) known.element-src-2.value known.b64_lookup_opt-b-then-rem-eq1.result known.b64_lookup_opt-b-then-rem-eq1.ensures.value.0 known.element-src-2.is refl))
+
+pub decode_base64_sc_opt-returns-then-a-ge64-3 {𝓁} : decode_base64_sc_opt-returns-then-a-ge64-3-goal {𝓁}
+decode_base64_sc_opt-returns-then-a-ge64-3 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size known.tail_s.result
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.rem.is, known.if-rem-eq2.is, known.tail_s.is))
+        (grind only (known.if-a-ge64-then-rem-eq2.is, lookup_at known.args.src.now known.tail_s.result known.tail_s.result known.element-src.value known.b64_lookup_opt-a-then-rem-eq2.result known.b64_lookup_opt-a-then-rem-eq2.ensures.value.0 known.element-src.is refl))
+
+pub decode_base64_sc_opt-returns-then-b-ge64-3 {𝓁} : decode_base64_sc_opt-returns-then-b-ge64-3-goal {𝓁}
+decode_base64_sc_opt-returns-then-b-ge64-3 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (known.tail_s.result + 1)
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.rem.is, known.if-rem-eq2.is, known.tail_s.is))
+        (grind only (known.if-b-ge64-then-rem-eq2.is, lookup_at known.args.src.now (known.tail_s.result + 1) (known.tail_s.result + 1) known.element-src-2.value known.b64_lookup_opt-b-then-rem-eq2.result known.b64_lookup_opt-b-then-rem-eq2.ensures.value.0 known.element-src-2.is refl))
+
+pub decode_base64_sc_opt-returns-then-c-ge64-2 {𝓁} : decode_base64_sc_opt-returns-then-c-ge64-2-goal {𝓁}
+decode_base64_sc_opt-returns-then-c-ge64-2 known =
+    err_ret_post known.args.src.now known.args.dst.old known.args.dst.new known.args.out_size (known.tail_s.result + 2)
+        (grind only (known.end-dst, known.blocks-2.invariant.2))
+        (grind only (known.blocks.is, known.rem.is, known.if-rem-eq2.is, known.tail_s.is))
+        (grind only (known.if-c-ge64-then-rem-eq2.is, lookup_at known.args.src.now (known.tail_s.result + 2) (known.tail_s.result + 2) known.element-src-3.value known.b64_lookup_opt-c-then-rem-eq2.result known.b64_lookup_opt-c-then-rem-eq2.ensures.value.0 known.element-src-3.is refl))
+
+pub decode_base64_sc_opt-returns {𝓁} : decode_base64_sc_opt-returns-goal {𝓁}
+decode_base64_sc_opt-returns known =
+    let inv = known.blocks-2.invariant in
+    let blks = known.blocks.result in
+    let hblk_eq : known.blocks-2.blk ≡ blks = omega (inv.0, known.blocks-test.is) in
+    let hval_pre : b64_all_valid known.args.src.now (4 * blks) ≡ true =
+        grind only (inv.1, hblk_eq) in
+    let hprev : (j : ℕ) → j < 3 * blks → get_or known.blocks-2.dst j 0 ≡ b64_out_byte_spec known.args.src.now j =
+        λ j hj. inv.3 j (omega (hj, hblk_eq)) in
+    let hlen_ok : length known.args.dst.new ≡ length known.args.dst.old =
+        grind only (known.end-dst, known.if-rem-eq1.dst-keeps_length, inv.2) in
+    elim known.if-rem-eq1.branch
+        [ inl w1 ↦
+            let ts = known.tail_s.result in
+            let td = known.tail_d.result in
+            let ha = lookup_at known.args.src.now ts (4 * blks) w1.element-src.value w1.b64_lookup_opt-a-then-rem-eq1.result w1.b64_lookup_opt-a-then-rem-eq1.ensures.value.0 w1.element-src.is known.tail_s.is in
+            let hb = lookup_at known.args.src.now (ts + 1) (4 * blks + 1) w1.element-src-2.value w1.b64_lookup_opt-b-then-rem-eq1.result w1.b64_lookup_opt-b-then-rem-eq1.ensures.value.0 w1.element-src-2.is (omega only known.tail_s.is) in
+            let s1 = b64_all_valid_step_at known.args.src.now (4 * blks) (4 * blks + 1) omega hval_pre (grind only (ha, w1.if-a-ge64-then-rem-eq1.is)) in
+            let s2 = b64_all_valid_step_at known.args.src.now (4 * blks + 1) (4 * blks + 2) omega s1 (grind only (hb, w1.if-b-ge64-then-rem-eq1.is)) in
+            let hneed : b64_needed_chars known.args.out_size ≡ 4 * blks + 2 =
+                grind only (known.blocks.is, known.rem.is, w1.if-rem-eq1.is) in
+            let hall : b64_all_valid known.args.src.now (b64_needed_chars known.args.out_size) ≡ true =
+                ap (b64_all_valid known.args.src.now) hneed ∙ s2 in
+            let p0 = b64_pack0 w1.b64_lookup_opt-a-then-rem-eq1.result w1.b64_lookup_opt-b-then-rem-eq1.result w1.if-a-ge64-then-rem-eq1.is w1.if-b-ge64-then-rem-eq1.is in
+            let htd_lt : td < length known.blocks-2.dst = omega (known.blocks.is, known.rem.is, w1.if-rem-eq1.is, known.tail_d.is, inv.2, known.requires.1) in
+            ( hlen_ok
+            , (λ _. hall, λ _. refl)
+            , λ _ i hi.
+                let hc : (i < td) ⊎ (i ≡ td) = omega (hi, known.blocks.is, known.rem.is, w1.if-rem-eq1.is, known.tail_d.is) in
+                elim hc
+                    [ inl lt ↦ grind (elements, known.end-dst, w1.dst-is, hprev i (omega (lt, known.tail_d.is)), htd_lt, lt)
+                    | inr eq ↦
+                        let hspec : b64_out_byte_spec known.args.src.now i ≡ w1.b64_lookup_opt-a-then-rem-eq1.result * 4 + w1.b64_lookup_opt-b-then-rem-eq1.result / 16 =
+                            grind only (eq, known.tail_d.is, ha, hb) in
+                        grind (elements, with_powers, known.end-dst, w1.dst-is, p0, hspec, htd_lt, eq)
+                    ]
+            , inl refl
+            )
+        | inr w1 ↦
+            elim w1.if-rem-eq2.branch
+                [ inl w2 ↦
+                    let ts = known.tail_s.result in
+                    let td = known.tail_d.result in
+                    let ha = lookup_at known.args.src.now ts (4 * blks) w2.element-src.value w2.b64_lookup_opt-a-then-rem-eq2.result w2.b64_lookup_opt-a-then-rem-eq2.ensures.value.0 w2.element-src.is known.tail_s.is in
+                    let hb = lookup_at known.args.src.now (ts + 1) (4 * blks + 1) w2.element-src-2.value w2.b64_lookup_opt-b-then-rem-eq2.result w2.b64_lookup_opt-b-then-rem-eq2.ensures.value.0 w2.element-src-2.is (omega only known.tail_s.is) in
+                    let hc = lookup_at known.args.src.now (ts + 2) (4 * blks + 2) w2.element-src-3.value w2.b64_lookup_opt-c-then-rem-eq2.result w2.b64_lookup_opt-c-then-rem-eq2.ensures.value.0 w2.element-src-3.is (omega only known.tail_s.is) in
+                    let s1 = b64_all_valid_step_at known.args.src.now (4 * blks) (4 * blks + 1) omega hval_pre (grind only (ha, w2.if-a-ge64-then-rem-eq2.is)) in
+                    let s2 = b64_all_valid_step_at known.args.src.now (4 * blks + 1) (4 * blks + 2) omega s1 (grind only (hb, w2.if-b-ge64-then-rem-eq2.is)) in
+                    let s3 = b64_all_valid_step_at known.args.src.now (4 * blks + 2) (4 * blks + 3) omega s2 (grind only (hc, w2.if-c-ge64-then-rem-eq2.is)) in
+                    let hneed : b64_needed_chars known.args.out_size ≡ 4 * blks + 3 =
+                        grind only (known.blocks.is, known.rem.is, w2.if-rem-eq2.is) in
+                    let hall : b64_all_valid known.args.src.now (b64_needed_chars known.args.out_size) ≡ true =
+                        ap (b64_all_valid known.args.src.now) hneed ∙ s3 in
+                    let p0 = b64_pack0 w2.b64_lookup_opt-a-then-rem-eq2.result w2.b64_lookup_opt-b-then-rem-eq2.result w2.if-a-ge64-then-rem-eq2.is w2.if-b-ge64-then-rem-eq2.is in
+                    let p1 = b64_pack1 w2.b64_lookup_opt-b-then-rem-eq2.result w2.b64_lookup_opt-c-then-rem-eq2.result w2.if-b-ge64-then-rem-eq2.is w2.if-c-ge64-then-rem-eq2.is in
+                    let htd_lt : td + 1 < length known.blocks-2.dst = omega (known.blocks.is, known.rem.is, w2.if-rem-eq2.is, known.tail_d.is, inv.2, known.requires.1) in
+                    ( hlen_ok
+                    , (λ _. hall, λ _. refl)
+                    , λ _ i hi.
+                        let hci : (i < td) ⊎ ((i ≡ td) ⊎ (i ≡ td + 1)) = omega (hi, known.blocks.is, known.rem.is, w2.if-rem-eq2.is, known.tail_d.is) in
+                        elim hci
+                            [ inl lt ↦ grind (elements, lengths, known.end-dst, w1.dst-is, w2.dst-is, hprev i (omega (lt, known.tail_d.is)), htd_lt, lt)
+                            | inr hci1 ↦
+                                elim hci1
+                                    [ inl eq0 ↦
+                                        let hspec : b64_out_byte_spec known.args.src.now i ≡ w2.b64_lookup_opt-a-then-rem-eq2.result * 4 + w2.b64_lookup_opt-b-then-rem-eq2.result / 16 =
+                                            grind only (eq0, known.tail_d.is, ha, hb) in
+                                        grind (elements, lengths, with_powers, known.end-dst, w1.dst-is, w2.dst-is, p0, hspec, htd_lt, eq0)
+                                    | inr eq1 ↦
+                                        let hspec : b64_out_byte_spec known.args.src.now i ≡ (w2.b64_lookup_opt-b-then-rem-eq2.result % 16) * 16 + w2.b64_lookup_opt-c-then-rem-eq2.result / 4 =
+                                            grind only (eq1, known.tail_d.is, hb, hc) in
+                                        grind (elements, lengths, with_powers, known.end-dst, w1.dst-is, w2.dst-is, p1, hspec, htd_lt, eq1)
+                                    ]
+                            ]
+                    , inl refl
+                    )
+                | inr w2 ↦
+                    let hrem0 : known.rem.result ≡ 0 = grind only (known.rem.is, w1.if-rem-eq1.is, w2.if-rem-eq2.is) in
+                    let hneed : b64_needed_chars known.args.out_size ≡ 4 * blks =
+                        grind only (known.blocks.is, known.rem.is, hrem0) in
+                    let hall : b64_all_valid known.args.src.now (b64_needed_chars known.args.out_size) ≡ true =
+                        ap (b64_all_valid known.args.src.now) hneed ∙ hval_pre in
+                    ( hlen_ok
+                    , (λ _. hall, λ _. refl)
+                    , λ _ i hi. grind only (known.end-dst, w1.dst-is, w2.dst-is, hprev i (omega (hi, known.blocks.is, known.rem.is, hrem0)))
+                    , inl refl
+                    )
+                ]
+        ]
